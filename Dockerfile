@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y \
     #install rviz_visual_tools
     ros-humble-rviz-visual-tools\ 
     && apt-get clean
-
+#Specify working directory
+WORKDIR /tech_assess_ws
 # Use bash shell for subsequent commands
 SHELL ["/bin/bash", "-c"]
 # Source ROS setup when a new shell starts 

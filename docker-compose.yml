@@ -1,4 +1,4 @@
-version: '3.8'
+
 services:
   container_service:
     build:
@@ -6,10 +6,13 @@ services:
      dockerfile: Dockerfile
     container_name: tech_assess_container
     volumes:
-      - ./tech_assess_ws/src:/root/tech_assess_ws/src
+      - ./tech_assess_ws/src:/tech_assess_ws/src
       - /tmp/.X11-unix:/tmp/.X11-unix:rw 
     environment:
       - DISPLAY=${DISPLAY}
-    network_mode: host
+    # build the workspace before running the container
+    command: bash -c "colcon build --symlink-install && source install/setup.bash && bash"
+    network_mode: host # Use host network for seamless communication with ROS 2 nodes on the host
+    ipc: host # Use host IPC namespace for shared memory between host and container
     stdin_open: true
     tty: true

@@ -1,0 +1,3 @@
+[submodule "tech_assess_ws/src/Universal_Robots_ROS2_Description"]
+	path = tech_assess_ws/src/Universal_Robots_ROS2_Description
+	url = https://github.com/UniversalRobots/Universal_Robots_ROS2_Description.git
