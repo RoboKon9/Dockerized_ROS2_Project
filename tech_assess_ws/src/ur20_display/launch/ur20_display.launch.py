@@ -13,28 +13,11 @@ def generate_launch_description():
 
     robot_model = DeclareLaunchArgument(
         name="model",
-        default_value= os.path.join(get_package_share_directory("ur_description"),"urdf","ur.urdf.xacro"), 
-        description="Absolute path to the URDF"
+        default_value= os.path.join(get_package_share_directory("ur20_display"),"gripper_description","ur_plus_gripper.xacro"), 
+        description="Absolute path to the xacro file"
     )
     
-    robot_description = ParameterValue(Command(["xacro"," ", LaunchConfiguration("model"), " ",
-            "safety_limits:=",
-            "true",
-            " ",
-            "safety_pos_margin:=",
-            "0.15",
-            " ",
-            "safety_k_position:=",
-            "20",
-            " ",
-            "name:=",
-            "ur",
-            " ",
-            "ur_type:=",
-            "ur20",
-            " ",
-            "tf_prefix:=",
-            '""',])) #to convert to urdf amd choose the UR20
+    robot_description = ParameterValue(Command(["xacro"," ", LaunchConfiguration("model")])) 
 
     robot_state_publisher = Node (
         package="robot_state_publisher",
@@ -46,7 +29,7 @@ def generate_launch_description():
         package="ur20_display",
         executable="state_publisher",
         name="state_publisher",
-        parameters= [os.path.join(get_package_share_directory("ur20_display"),"config","joint_angles.yaml")]
+        parameters= [os.path.join(get_package_share_directory("ur20_display"),"config","custom_state_publisher_params.yaml")]
     )
 
     joint_state_publisher_gui = Node (

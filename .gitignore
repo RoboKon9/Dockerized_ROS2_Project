@@ -9,3 +9,6 @@ __pycache__/
 
 # Colcon metadata
 .colcon/
+
+# vscode configuration
+.vscode/

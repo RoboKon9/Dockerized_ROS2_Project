@@ -16,23 +16,25 @@
 class StatePublisher : public rclcpp::Node {
 
     public:
-     StatePublisher() : Node("state_publisher") {
-        // multi-thread approach to run tf callback and joint state callbacks concurrently.
+     StatePublisher() : Node("state_publisher"), counter(0) {
+        // two mutually exclusive callback groups for handling joint state and tf callbacks separately.
+        // Multithreaded approach. Here two threads are sufficient and are used to handle the two callback groups concurrently (ideally in parallel)
         cb_group1_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
         cb_group2_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
+        // initialize the RViz visual tools for visualization in the "base" frame. /rviz_visual_tools namespace will be used for publishing markers.
         visual_tools_ = std::make_shared<rviz_visual_tools::RvizVisualTools>(
             "base",  // the world frame in our case
             "/rviz_visual_tools", this);
-            //shared_from_this() );
-        
+            
+        // load the marker publisher and enable batch publishing for efficient visualization updates.
         visual_tools_->loadMarkerPub(true); //wait for rviz
         visual_tools_->enableBatchPublishing();
         
-        joint_angles = declare_parameter<std::vector<double>>("joint_angles",{0.0 , -0.5 , 0.5 , -1.5 ,0.0 , 0.0}); // set a default configuration in case yaml is not loaded.
-        
-        joint_goal = {0.0 , -0.4, 1.0 , -1.0 , 0.5, 0.0 }; // random joint target. Can be changed as long as the joint limits are respected.
-
+        // declare and initialize joint angles and joint goal parameters.
+        joint_angles = declare_parameter<std::vector<double>>("joint_angles",{0.0 , -0.5 , 0.5 , -1.5 ,0.0 , 0.0}); // set a default starting configuration
+        joint_goal = declare_parameter<std::vector<double>>("joint_goal",{0.0 , -0.4, 1.0 , -1.0 , 0.5, 0.0 }); // set a default joint goal 
+        oscillatory_motion = declare_parameter("oscillatory_motion", true); // default to true
         for (int i=0; i<joint_angles.size(); i++) {
 
           diffs.push_back(joint_angles[i]-joint_goal[i]); //calculating the difference between target joints and initial joints.
@@ -42,19 +44,19 @@ class StatePublisher : public rclcpp::Node {
           amp.push_back(std::abs(diff)); // taking the absolute of the previous differences to create the amplitude vector of each joint oscillation.
         }
         
-        tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
-        tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
-        joint_pub = create_publisher<sensor_msgs::msg::JointState>("joint_states",10);
-        joint_pub_2 = create_publisher<sensor_msgs::msg::JointState>("joint_traj",10);
+        tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock()); // initialize the TF buffer for storing transformations.
+        tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_); // initialize the TF listener to populate the TF buffer with transformations.
+        joint_state_pub = create_publisher<sensor_msgs::msg::JointState>("/joint_states",10); // publisher for the current joint states
+        joint_traj_pub = create_publisher<sensor_msgs::msg::JointState>("/joint_traj",10); // publisher for the joint trajectory
         timer1 = create_wall_timer(std::chrono::milliseconds(10),std::bind(&StatePublisher::joint_config_callback,this),cb_group1_); // publish the robot configuration at 100Hz
-        timer2 = create_wall_timer(std::chrono::milliseconds(11),std::bind(&StatePublisher::tf_callback,this),cb_group2_); // calculate TF transformations every 90 Hz (slight delay to solve race condition) 
+        timer2 = create_wall_timer(std::chrono::milliseconds(10),std::bind(&StatePublisher::tf_callback,this),cb_group2_); // calculate TF transformations at 100Hz
 
      }
 
 
     private:
     std::shared_ptr<rviz_visual_tools::RvizVisualTools> visual_tools_;
-    rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr  joint_pub ,  joint_pub_2 ;
+    rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr  joint_state_pub ,  joint_traj_pub ;
     rclcpp::TimerBase::SharedPtr timer1;
     rclcpp::TimerBase::SharedPtr timer2;
     std::vector<double> joint_angles ;
@@ -63,39 +65,52 @@ class StatePublisher : public rclcpp::Node {
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
     rclcpp::CallbackGroup::SharedPtr cb_group1_;
     rclcpp::CallbackGroup::SharedPtr cb_group2_;
-
-    int counter = 0;
-    
+    int counter;
+    // make the choice of oscillatory motion configurable via a parameter.
+    bool motion; 
 
     void joint_config_callback() {
      
-     
-     //get_parameter("joint_angles", joint_angles);
-     if (counter==0) {joint_pos = joint_angles;}
-
-     else if (counter>0 && counter< 942) { 
-      for (int i=0; i<joint_angles.size(); i++) {
-       joint_pos[i] = joint_angles[i]+amp[i]*sin(counter*0.010); // 10 ms timestep matching the publishing frequency. oscillation frequency is omega = 1 r/s. 
-      }                                                          // Thus, 1.5*T = 9.42s = 942 timesteps in my case. 
-     }
-     else { RCLCPP_INFO(get_logger(),"Trajectory for 1.5 periods completed. Motion stopped");}
-     
-     auto msg = sensor_msgs::msg::JointState();
-     msg.header.stamp = get_clock()->now();
-     msg.name = {"shoulder_pan_joint","shoulder_lift_joint","elbow_joint","wrist_1_joint","wrist_2_joint","wrist_3_joint"};
-     msg.position = joint_pos;
-     //RCLCPP_INFO_STREAM(get_logger(), "Joint angles: " << msg.position[0] << " " << msg.position[1] << " "<< msg.position[2] << " "<< msg.position[3] << " "<< msg.position[4] << " "<< msg.position[5]);
-     joint_pub->publish(msg); 
-     joint_pub_2->publish(msg);
-     counter++; //comment this out if you do not want the oscillatory motion
-     
-    
+     if (motion) {
+      if (counter==0) {
+        joint_pos = joint_angles;
+      }
+      //TODO: parameterize the number of timesteps and oscillation frequency instead of hardcoding 942 and 0.010
+      else if (counter>0 && counter< 942) { 
+        for (int i=0; i<joint_angles.size(); i++) {
+        joint_pos[i] = joint_angles[i]+amp[i]*sin(counter*0.010); // 10 ms timestep matching the publishing frequency. oscillation frequency is omega = 1 r/s. 
+        }                                                          // Thus, 1.5*T = 9.42s = 942 timesteps in my case. 
+      }
+      else { RCLCPP_INFO(get_logger(),"Trajectory for 1.5 periods completed. Motion stopped");}
+      
+      auto msg = sensor_msgs::msg::JointState();
+      msg.header.stamp = get_clock()->now();
+      msg.name = {"shoulder_pan_joint","shoulder_lift_joint","elbow_joint","wrist_1_joint","wrist_2_joint","wrist_3_joint"};
+      msg.position = joint_pos;
+      joint_traj_pub->publish(msg);
+      if (counter >= 942) {
+        counter = 0; // reset the counter after completing 1.5 periods
+      }
+      counter++; 
+    }
+    else {
+      auto msg = sensor_msgs::msg::JointState();
+      msg.header.stamp = get_clock()->now();
+      msg.name = {"shoulder_pan_joint","shoulder_lift_joint","elbow_joint","wrist_1_joint","wrist_2_joint","wrist_3_joint"};
+      msg.position = joint_angles;
+      joint_state_pub->publish(msg); 
+      joint_traj_pub->publish(msg);
+    }
     }
 
     void tf_callback() {
      
-    //get transforms with tf
+    //get transforms. The callbacks will essentially be ran in parallel if two cores are available due to the multithreaded executor and callback groups.
 
+    // It is possible that the transform is not available immediately, so proper exception handling should be added here in a complete implementation.
+
+    //ToDo: Add exception handling for tf lookup failures (e.g., using try-catch blocks for tf2::TransformException)
+    
     // Tf_elbow_gripper
      std::string from_frame = "forearm_link";
      std::string to_frame = "gripper";
@@ -160,7 +175,7 @@ class StatePublisher : public rclcpp::Node {
       RCLCPP_INFO(get_logger(),"Transformations match");
 
      }
-     else{RCLCPP_INFO(get_logger(),"Transformations do not match");}
+     else{RCLCPP_WARN(get_logger(),"Transformations do not match");}
         
      //debugging process to check the produced transformation matrices
 
@@ -185,8 +200,9 @@ int main(int argc, char** argv) {
   rclcpp::init(argc,argv);
   auto node = std::make_shared<StatePublisher>();
 
-  //MultiThreadedExecutor
-  rclcpp::executors::MultiThreadedExecutor executor;
+  //MultiThreadedExecutor that uses specifically multiple threads for concurrent callback execution
+
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2); // specify 2 threads explicitly
 
   executor.add_node(node);
 
